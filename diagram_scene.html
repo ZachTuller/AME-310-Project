@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1622;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#eef3f8}
+  #wrap{position:relative;width:100%;height:100%}
+  canvas{display:block}
+  .panel{position:absolute;background:rgba(10,18,30,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.13);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.4}
+  #info{top:12px;right:12px;width:300px;max-height:calc(100% - 110px);overflow:auto}
+  #info h3{margin:0 0 4px;font-size:16px}
+  #info .kind{font-size:11px;letter-spacing:.06em;text-transform:uppercase;opacity:.7}
+  #info .eq{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:rgba(255,255,255,.07);border-radius:6px;padding:6px 8px;margin:8px 0;white-space:pre-wrap}
+  #info table{width:100%;border-collapse:collapse;margin-top:4px;font-variant-numeric:tabular-nums}
+  #info td{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.08)}#info td:last-child{text-align:right;font-weight:700}
+  #title{top:12px;left:12px;max-width:42%}
+  #title b{font-size:14px}
+  #bar{left:12px;right:12px;bottom:12px;display:flex;gap:12px;align-items:center}
+  #bar button{background:#fff;color:#0d1622;border:0;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer;min-width:74px}
+  #bar input{flex:1;accent-color:#ff5fae;height:28px}
+  #clock{font-variant-numeric:tabular-nums;white-space:nowrap;min-width:190px}
+  #legend{left:12px;bottom:70px;width:200px;padding:8px 10px}
+  #legend .grad{height:10px;border-radius:5px;background:linear-gradient(to right,#2a7fff,#38d0ff,#5fe38a,#ffd34d,#ff4b3a)}
+  #legend .ends{display:flex;justify-content:space-between;font-size:11px;margin-top:3px;opacity:.85}
+  .lab{position:absolute;transform:translate(-50%,-100%);pointer-events:auto;cursor:pointer;background:rgba(10,18,30,.72);border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:2px 6px;font-size:11px;white-space:nowrap;user-select:none}
+  .lab b{font-variant-numeric:tabular-nums}
+  .lab.sel{border-color:#ff5fae;box-shadow:0 0 0 2px rgba(255,95,174,.35)}
+  #err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:30px}
+  @media (max-width:700px){#info{width:220px;font-size:12px}#legend{display:none}#clock{min-width:120px;font-size:12px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="wrap">
+  <div id="labels"></div>
+  <div id="title" class="panel"><b>3D system diagram</b><br>Click any part to see what it does. Colors show temperature at the selected time. Drag to orbit, scroll to zoom.</div>
+  <div id="info" class="panel"></div>
+  <div id="legend" class="panel"><div style="font-size:11px;margin-bottom:4px">Temperature</div><div class="grad"></div><div class="ends"><span id="lo"></span><span id="hi"></span></div></div>
+  <div id="bar" class="panel"><button id="play">Play</button><input id="slider" type="range" min="0" step="1"><div id="clock"></div></div>
+  <div id="err" class="panel"></div>
+</div>
+<script>window.DATA = __DATA__;</script>
+<script>
+  setTimeout(()=>{ if(!window.__ok){ const e=document.getElementById('err'); e.style.display='flex';
+    e.textContent='The 3D diagram could not start. It needs WebGL and access to cdn.jsdelivr.net.'; } }, 9000);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const D = window.DATA, S = D.series, P = D.p, N = S.t.length;
+const $ = id => document.getElementById(id);
+const wrap = $('wrap');
+const hasPCM = P.m_pcm > 0;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+wrap.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x101b29);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(40, wrap.clientWidth / wrap.clientHeight, 0.1, 500);
+camera.position.set(6.5, 15.5, 30);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(6.4, 1.6, 0); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 5; controls.maxDistance = 60;
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x2a2f38, 0.7));
+const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(8, 16, 10); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -16, right: 16, top: 12, bottom: -8 }); scene.add(key);
+
+// floor grid
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 40), new THREE.MeshStandardMaterial({ color: 0x1a2533, roughness: 0.9 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(60, 60, 0x2c3c50, 0x223040); grid.position.y = 0.01; scene.add(grid);
+
+// ---------------------------------------------------------------- color map
+let lo = Infinity, hi = -Infinity;
+for (const k of ['Te', 'Tc', 'Tr', 'Tw', 'T2', 'T3']) for (const v of S[k]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+if (hasPCM) for (const v of S.Tp) if (v > -900) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+lo = Math.floor(lo - 1); hi = Math.ceil(hi + 1);
+$('lo').textContent = lo + ' °C'; $('hi').textContent = hi + ' °C';
+const STOPS = [[0, [42, 127, 255]], [0.25, [56, 208, 255]], [0.5, [95, 227, 138]], [0.75, [255, 211, 77]], [1, [255, 75, 58]]];
+function tcol(T, out = new THREE.Color()) {
+  const u = Math.min(Math.max((T - lo) / (hi - lo), 0), 1);
+  for (let i = 1; i < STOPS.length; i++) if (u <= STOPS[i][0]) { const [u0, c0] = STOPS[i - 1], [u1, c1] = STOPS[i], f = (u - u0) / (u1 - u0);
+    return out.setRGB((c0[0] + (c1[0] - c0[0]) * f) / 255, (c0[1] + (c1[1] - c0[1]) * f) / 255, (c0[2] + (c1[2] - c0[2]) * f) / 255, THREE.SRGBColorSpace); }
+  return out.setRGB(1, 0.29, 0.23, THREE.SRGBColorSpace);
+}
+
+// ---------------------------------------------------------------- parts registry
+const parts = {};      // id -> {meshes:[], label, info, temp(i)}
+const pickables = [];
+function std(color, o = {}) { return new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3, ...o }); }
+function reg(id, obj, labelAt) {
+  parts[id] = parts[id] || { meshes: [], labelAt: null };
+  if (labelAt && !parts[id].labelAt) parts[id].labelAt = labelAt;
+  obj.traverse(m => { if (m.isMesh) { m.userData.part = id; m.castShadow = m.receiveShadow = true; pickables.push(m); parts[id].meshes.push(m); } });
+  scene.add(obj); return obj;
+}
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+// ---------------------------------------------------------------- vehicle compartment (left)
+const VX = -6.5, VR = 4.2;
+const wallMat = std(0xc9d2dc, { transparent: true, opacity: 0.22, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.3, depthWrite: false });
+const wall = new THREE.Group();
+const shell = new THREE.Mesh(new THREE.CylinderGeometry(VR, VR, 6.2, 64, 1, true, Math.PI * 0.62, Math.PI * 1.36), wallMat); shell.position.y = 3.3; wall.add(shell);
+const ringMat = std(0xaab4bf, { metalness: 0.7, roughness: 0.35 });
+for (const y of [0.25, 6.4]) { const r = new THREE.Mesh(new THREE.TorusGeometry(VR, 0.12, 8, 64, Math.PI * 1.36), ringMat); r.rotation.x = Math.PI / 2; r.rotation.z = Math.PI * 0.62 - Math.PI / 2 + 0.0; r.position.y = y; wall.add(r); }
+for (let k = 0; k < 6; k++) { const a = Math.PI * 0.62 + k * Math.PI * 1.36 / 5; const st = new THREE.Mesh(new THREE.BoxGeometry(0.12, 6.2, 0.25), ringMat);
+  st.position.set(Math.sin(a) * VR, 3.3, Math.cos(a) * VR); st.rotation.y = a; wall.add(st); }
+wall.position.set(VX, 0, 0);
+reg('wall', wall, V(VX - 2.6, 6.9, -2.8));
+const deck = new THREE.Mesh(new THREE.CylinderGeometry(VR - 0.1, VR - 0.1, 0.25, 48), std(0x5c6570, { metalness: 0.6 }));
+deck.position.set(VX, 0.4, 0); deck.receiveShadow = true; scene.add(deck);
+
+// cold plate with serpentine channel
+const plate = new THREE.Group();
+const plateBody = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.32, 3.0), std(0xb87333, { metalness: 0.85, roughness: 0.32 })); plateBody.position.y = 0.0; plate.add(plateBody);
+plate.position.set(VX + 0.4, 0.72, 0);
+reg('chassis', plate, null);
+const serp = []; { const x0 = VX - 1.9, x1 = VX + 2.6, zs = [-1.1, -0.55, 0, 0.55, 1.1];
+  serp.push(V(VX + 3.6, 0.92, -1.1));
+  zs.forEach((z, k) => { const a = k % 2 ? x1 : x0, b = k % 2 ? x0 : x1; serp.push(V(b === x0 ? x1 : x0, 0.92, z)); serp.push(V(b, 0.92, z)); });
+  serp.push(V(VX + 3.6, 0.92, 1.1)); }
+const passCurve = new THREE.CatmullRomCurve3(serp, false, 'catmullrom', 0.05);
+const passMat = std(0x38d0ff, { emissive: 0x000000, metalness: 0.2, roughness: 0.4 });
+const passage = new THREE.Mesh(new THREE.TubeGeometry(passCurve, 160, 0.11, 8), passMat);
+reg('passage', passage, V(VX + 2.2, 1.1, 1.9));
+
+// chassis (electronics box) with fins, boards on top
+const chassis = new THREE.Group();
+const box = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.5, 2.4), std(0xaeb7c0, { metalness: 0.8, roughness: 0.35 })); box.position.y = 0.75; chassis.add(box);
+for (let k = 0; k < 7; k++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.2, 0.5), box.material); fin.position.set(-1.3 + k * 0.43, 0.7, 1.45); chassis.add(fin); }
+chassis.position.set(VX - 0.6, 0.88, 0);
+reg("chassis", chassis, V(VX - 2.2, 2.0, 1.9));
+const boards = new THREE.Group();
+const pcbMat = std(0x1f7a3d, { metalness: 0.1, roughness: 0.6, emissive: 0x000000 });
+for (let k = 0; k < 5; k++) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.25, 2.0), pcbMat); b.position.set(-1.1 + k * 0.55, 0.62, 0); boards.add(b);
+  for (let c = 0; c < 4; c++) { const chip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.3), std(0x1b1b1f, { roughness: 0.4 })); chip.position.set(-1.1 + k * 0.55 + 0.06, 0.35 + (c % 2) * 0.5, -0.55 + Math.floor(c / 2) * 1.0); boards.add(chip); }
+}
+boards.position.set(VX - 0.6, 2.38, 0);
+reg('electronics', boards, V(VX - 0.6, 4.2, 0));
+
+// PCM pack
+const pcm = new THREE.Group();
+const pcmShell = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.5, 2.4), std(0xd9c7ff, { transparent: true, opacity: hasPCM ? 0.35 : 0.12, metalness: 0.1, roughness: 0.2, depthWrite: false })); pcmShell.position.y = 0.75; pcm.add(pcmShell);
+const pcmSolid = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.4, 2.3), std(0xb38cff, { metalness: 0.0, roughness: 0.8 })); pcmSolid.position.y = 0.75; pcm.add(pcmSolid);
+const pcmLiquid = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.4, 2.3), std(0xffb26b, { transparent: true, opacity: 0.75, roughness: 0.1 })); pcmLiquid.position.y = 0.75; pcm.add(pcmLiquid);
+for (let k = 0; k < 5; k++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.4, 0.04), std(0xc0c8d0, { metalness: 0.8 })); fin.position.set(0, 0.75, -1.0 + k * 0.5); pcm.add(fin); }
+pcm.position.set(VX + 1.9, 0.88, 0);
+if (!hasPCM) { pcmSolid.visible = false; pcmLiquid.visible = false; }
+reg("pcm", pcm, V(VX + 2.1, 3.3, 0.6));
+
+// aero heating arrows (outside the left of the wall)
+const aero = new THREE.Group(); const aeroMat = new THREE.MeshStandardMaterial({ color: 0xff5a36, emissive: 0xff3a10, emissiveIntensity: 1, transparent: true, opacity: 0.2 });
+for (let k = 0; k < 5; k++) { const g = new THREE.Group(); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.6, 8), aeroMat); sh.rotation.z = Math.PI / 2; sh.position.x = -0.8; g.add(sh);
+  const hd = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.5, 12), aeroMat); hd.rotation.z = -Math.PI / 2; hd.position.x = 0.25; g.add(hd);
+  const a = Math.PI * 1.25 + (k - 2) * 0.22; g.position.set(VX + Math.sin(a) * (VR + 1.5), 1.6 + k * 0.9, Math.cos(a) * (VR + 1.5)); g.rotation.y = a + Math.PI / 2; aero.add(g); }
+reg('aero', aero, V(VX - 6.5, 6.4, -2.4));
+
+// umbilical quick-disconnect on the wall (right side)
+const qdX = VX + VR + 0.15;
+const qdV = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.3, 1.6), std(0x8d939b, { metalness: 0.85, roughness: 0.3 })); qdV.position.set(qdX, 1.2, 0);
+const qdG = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.3, 1.6), std(0xe0a030, { metalness: 0.6, roughness: 0.35 })); qdG.position.set(qdX + 0.4, 1.2, 0);
+const qd = new THREE.Group(); qd.add(qdV); qd.add(qdG);
+reg('umbilical', qd, V(qdX + 0.3, 2.3, 0.4));
+// internal lines from QD to the passage
+const intSup = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(qdX - 0.1, 1.0, -0.5), V(VX + 3.9, 0.95, -0.9), V(VX + 3.6, 0.92, -1.1)]), 16, 0.1, 8), std(0x9aa3ad));
+const intRet = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(VX + 3.6, 0.92, 1.1), V(VX + 3.9, 0.95, 0.9), V(qdX - 0.1, 1.0, 0.5)]), 16, 0.1, 8), std(0x9aa3ad));
+reg('passage', intSup); reg('passage', intRet);
+
+// ---------------------------------------------------------------- ground support (right)
+const pad = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.25, 8), std(0x3a4552, { metalness: 0.2, roughness: 0.8 })); pad.position.set(9.8, 0.12, 0); pad.receiveShadow = true; scene.add(pad);
+
+// chiller
+const ch = new THREE.Group();
+const chBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.2, 2.4), std(0xe8ecef, { metalness: 0.3, roughness: 0.45 })); chBox.position.y = 1.35; ch.add(chBox);
+const grill = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.08, 32), std(0x2b2f35)); grill.position.y = 2.5; ch.add(grill);
+const fan = new THREE.Group(); for (let k = 0; k < 4; k++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.03, 0.22), std(0x8a9099, { metalness: 0.7 })); bl.position.x = 0.38; const g = new THREE.Group(); g.add(bl); g.rotation.y = k * Math.PI / 2; fan.add(g); }
+fan.position.y = 2.56; ch.add(fan);
+const coilPts = []; for (let k = 0; k <= 200; k++) { const u = k / 200, a = u * Math.PI * 2 * 6; coilPts.push(V(-1.0 + u * 2.0, 1.35 + Math.sin(a) * 0.55, 1.25 + Math.cos(a) * 0.12)); }
+const coilMat = std(0x38d0ff, { metalness: 0.6, roughness: 0.3 });
+const coil = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(coilPts), 400, 0.05, 6), coilMat); ch.add(coil);
+ch.position.set(6.4, 0.25, -1.6);
+reg('chiller', ch, V(6.4, 3.4, -1.6));
+
+// pump
+const pu = new THREE.Group();
+const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.3, 24), std(0x2d6cdf, { metalness: 0.5, roughness: 0.4 })); motor.rotation.z = Math.PI / 2; motor.position.set(-0.4, 0.6, 0); pu.add(motor);
+const volute = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.45, 24), std(0x8d939b, { metalness: 0.8 })); volute.rotation.z = Math.PI / 2; volute.position.set(0.5, 0.65, 0); pu.add(volute);
+const base = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.15, 1.0), std(0x444b55)); base.position.y = 0.08; pu.add(base);
+pu.position.set(10.2, 0.25, 1.8);
+reg('pump', pu, V(10.2, 1.9, 1.8));
+
+// reservoir
+const res = new THREE.Group();
+const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 3.2, 40, 1, true), std(0xd8e2ea, { transparent: true, opacity: 0.28, metalness: 0.4, roughness: 0.15, side: THREE.DoubleSide, depthWrite: false })); tank.position.y = 1.6; res.add(tank);
+const capT = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.12, 40), std(0x8d939b, { metalness: 0.8 })); capT.position.y = 3.22; res.add(capT);
+const capB = capT.clone(); capB.position.y = 0.0; res.add(capB);
+const waterMat = std(0x38d0ff, { transparent: true, opacity: 0.8, roughness: 0.15, metalness: 0.0 });
+const water = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 2.4, 40), waterMat); water.position.y = 1.25; res.add(water);
+res.position.set(13.6, 0.25, -1.0);
+reg('reservoir', res, V(13.6, 4.2, -1.0));
+
+// external loop lines: reservoir -> pump -> chiller -> supply -> QD ; QD -> return -> reservoir
+const lines = {
+  r2p: [V(13.0, 0.5, -0.1), V(12.6, 0.5, 1.8), V(11.0, 0.9, 1.8)],
+  p2c: [V(9.5, 0.9, 1.8), V(8.4, 0.9, 1.2), V(7.6, 1.0, -0.4)],
+  supply: [V(5.0, 1.3, -1.6), V(3.4, 1.4, -1.2), V(qdX + 0.6, 1.0, -0.5)],
+  ret: [V(qdX + 0.6, 1.4, 0.5), V(3.6, 2.6, 1.0), V(8.0, 3.8, 0.4), V(12.4, 3.6, -0.6), V(13.2, 3.3, -0.8)],
+};
+const curves = {}, lineMats = {};
+for (const [k, pts] of Object.entries(lines)) {
+  curves[k] = new THREE.CatmullRomCurve3(pts);
+  lineMats[k] = std(0x38d0ff, { metalness: 0.3, roughness: 0.4 });
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(curves[k], 48, k === 'ret' || k === 'supply' ? 0.16 : 0.13, 10), lineMats[k]);
+  reg(k === 'ret' ? 'return' : k === 'supply' ? 'supply' : 'pumpline', tube, k === 'supply' ? V(3.6, 2.2, -1.4) : k === 'ret' ? V(8.0, 4.6, 0.4) : null);
+}
+parts.pumpline.alias = 'pump';
+
+// flow particles
+const flowPaths = [['r2p', 'Tr'], ['p2c', 'T1'], ['supply', 'T2'], ['ret', 'T3']];
+const dotGeo = new THREE.SphereGeometry(0.075, 8, 6);
+const dots = [];
+for (const [k, tkey] of flowPaths) for (let j = 0; j < 14; j++) { const m = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xffffff })); m.userData = { k, tkey, u: j / 14 }; scene.add(m); dots.push(m); }
+const passDots = []; for (let j = 0; j < 30; j++) { const m = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xffffff })); m.userData.u = j / 30; scene.add(m); passDots.push(m); }
+// heat pulses (electronics -> chassis -> PCM / wall)
+const heatPaths = {
+  ec: new THREE.CatmullRomCurve3([V(VX - 0.6, 3.0, 0), V(VX - 0.6, 2.2, 0.2), V(VX - 0.4, 1.4, 0)]),
+  pcm: new THREE.CatmullRomCurve3([V(VX + 0.9, 1.6, 0), V(VX + 1.3, 1.9, 0.3), V(VX + 1.9, 1.7, 0)]),
+  cw: new THREE.CatmullRomCurve3([V(VX - 2.1, 1.6, -0.4), V(VX - 3.0, 1.9, -1.4), V(VX - 3.3, 2.1, -2.4)]),
+};
+const heatDots = []; const heatMat = new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.9 });
+for (const k of Object.keys(heatPaths)) for (let j = 0; j < 8; j++) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), heatMat); m.userData = { k, u: j / 8 }; scene.add(m); heatDots.push(m); }
+
+// ---------------------------------------------------------------- info text
+const f1 = v => (v === null || v === undefined || v < -900) ? '--' : v.toFixed(1);
+const W = v => f1(v) + ' W', C = v => f1(v) + ' °C';
+const INFO = {
+  electronics: { name: 'Avionics electronics', kind: 'Control mass (transient)',
+    what: 'Flight computers, IMU, radios and power converters. Almost all of their electrical power turns into heat inside the boards.',
+    eq: 'C_e dT_e/dt = P − UA_ec (T_e − T_c)',
+    vals: i => [['Temperature T_e', C(S.Te[i])], ['Power P', W(S.P[i])], ['Heat to chassis Q_ec', W(S.Q_ec[i])], ['Allowable limit', C(P.T_lim)]] },
+  chassis: { name: 'Chassis and cold plate', kind: 'Control mass (transient)',
+    what: 'Aluminum housing bolted to a copper cold plate. It spreads the board heat and is the main heat sponge once the umbilical lets go.',
+    eq: 'C_c dT_c/dt = Q_ec − Q_cp − Q_pcm − Q_cw',
+    vals: i => [['Temperature T_c', C(S.Tc[i])], ['From electronics Q_ec', W(S.Q_ec[i])], ['To coolant Q_cp', W(S.Q_cp[i])], ['To PCM Q_pcm', W(S.Q_pcm[i])], ['To wall Q_cw', W(S.Q_cw[i])], ['Pad dew point', C(P.dew)]] },
+  passage: { name: 'Cold plate coolant passage', kind: 'Steady-flow device (SSSF)',
+    what: 'Coolant snakes through channels in the plate and carries heat away while the umbilical is connected. Effectiveness drops as flow rises.',
+    eq: 'Q_cp = ε ṁ c_p (T_c − T_2)\nε = 1 − exp(−UA_cp / ṁ c_p)\nT_3 = T_2 + Q_cp / (ṁ c_p)',
+    vals: i => [['Inlet T_2', C(S.T2[i])], ['Outlet T_3', C(S.T3[i])], ['Heat picked up Q_cp', W(S.Q_cp[i])], ['Effectiveness ε', S.eps_cp[i].toFixed(2)], ['Flow ṁ', (S.mdot[i] * 1000).toFixed(1) + ' g/s']] },
+  pcm: { name: 'Phase change material pack', kind: 'Control mass (enthalpy method)',
+    what: hasPCM ? 'Wax that melts near its melt temperature, soaking up latent heat at almost constant temperature. Pre-chill on the pad refreezes it.' : 'Empty in this design (PCM mass is 0). Add PCM in the sidebar to fill it.',
+    eq: 'dH/dt = UA_pcm (T_c − T_p)\nT_p from H: solid, melting at T_melt, liquid',
+    vals: i => hasPCM ? [['Temperature T_p', C(S.Tp[i])], ['Melted', (S.melt[i] * 100).toFixed(0) + ' %'], ['Heat in Q_pcm', W(S.Q_pcm[i])], ['Melt temperature', C(P.T_melt)], ['Mass', P.m_pcm.toFixed(1) + ' kg']] : [['Mass', '0 kg']] },
+  wall: { name: 'Compartment wall', kind: 'Control mass (transient)',
+    what: 'Vehicle structure around the avionics. Ambient air warms it on the pad; aerodynamic heating loads it in ascent. It leaks a little heat to the chassis.',
+    eq: 'C_w dT_w/dt = Q_cw + Q_wa + Q_aero',
+    vals: i => [['Temperature T_w', C(S.Tw[i])], ['From ambient Q_wa', W(S.Q_wa[i])], ['Aero heating Q_aero', W(S.Q_aero[i])], ['From chassis Q_cw', W(S.Q_cw[i])]] },
+  aero: { name: 'Aerodynamic heating', kind: 'Boundary heat input',
+    what: 'During the dense-air part of ascent, compression and friction heat the skin. Modeled as a sin² pulse over the first part of the climb.',
+    eq: 'Q_aero = Q_peak sin²(π τ), 0 ≤ τ ≤ 1',
+    vals: i => [['Now', W(S.Q_aero[i])], ['Peak', W(P.Q_aero)]] },
+  umbilical: { name: 'Umbilical quick-disconnect', kind: 'Ground / vehicle interface',
+    what: 'Couples the ground coolant loop to the vehicle. At cutoff it separates: active cooling stops and the avionics ride on stored cold and PCM.',
+    eq: 'connected: ṁ > 0   ·   released: ṁ = 0',
+    vals: i => [['Status', S.mdot[i] > 0 ? 'connected' : 'released'], ['Flow', (S.mdot[i] * 1000).toFixed(1) + ' g/s'], ['Releases at', mclock(P.t_pad)]] },
+  supply: { name: 'Supply line', kind: 'Pipe (adiabatic)',
+    what: 'Carries chilled coolant from the chiller to the vehicle. Assumed insulated, so its temperature does not change along the way.',
+    eq: 'T_in = T_out = T_2',
+    vals: i => [['Coolant temperature T_2', C(S.T2[i])], ['Flow', (S.mdot[i] * 1000).toFixed(1) + ' g/s'], ['Pad dew point', C(P.dew)]] },
+  return: { name: 'Return line', kind: 'Pipe (adiabatic)',
+    what: 'Brings coolant warmed by the cold plate back to the reservoir.',
+    eq: 'T_in = T_out = T_3',
+    vals: i => [['Coolant temperature T_3', C(S.T3[i])]] },
+  reservoir: { name: 'Coolant reservoir', kind: 'Control mass (transient)',
+    what: 'Tank of water that buffers the loop. It absorbs the returning heat and slowly gains heat from the warm pad air.',
+    eq: 'M c_p dT_r/dt = ṁ c_p (T_3 − T_r) + UA_res (T_amb − T_r)',
+    vals: i => [['Temperature T_r', C(S.Tr[i])], ['Gain from ambient Q_ra', W(S.Q_ra[i])], ['Ambient', C(P.T_amb)]] },
+  pump: { name: 'Pump', kind: 'Steady-flow device (SSSF)',
+    what: 'Pushes coolant around the loop against friction. Its shaft work ends up warming the coolant a tiny amount.',
+    eq: 'Ẇ = V̇ ΔP / η,  ΔP = k V̇²\nT_1 = T_r + Ẇ / (ṁ c_p)',
+    vals: i => [['Shaft power Ẇ', (S.W_pump[i]).toFixed(3) + ' W'], ['Pressure rise ΔP', (S.dP[i] / 1000).toFixed(2) + ' kPa'], ['Inlet T_r', C(S.Tr[i])], ['Outlet T_1', C(S.T1[i])]] },
+  chiller: { name: 'Chiller (vapor-compression)', kind: 'Steady-flow device + refrigeration cycle',
+    what: 'Refrigeration unit: its evaporator pulls heat out of the coolant and the condenser fan dumps it to the air. Capacity-limited.',
+    eq: 'Q_ch = min(Q_max, ε ṁ c_p (T_1 − T_evap))\nT_2 = T_1 − Q_ch / (ṁ c_p)\nẆ_ch = Q_ch / COP',
+    vals: i => [['Heat removed Q_ch', W(S.Q_ch[i])], ['Electric power Ẇ_ch', W(S.W_ch[i])], ['In T_1', C(S.T1[i])], ['Out T_2', C(S.T2[i])], ['Evaporator', C(P.T_evap)], ['Capacity', W(P.Q_ch_max)], ['COP', P.COP.toFixed(2)]] },
+};
+INFO.pumpline = INFO.pump;
+
+// ---------------------------------------------------------------- labels
+const labelsDiv = $('labels');
+const LABEL_KEYS = { electronics: 'Te', chassis: 'Tc', passage: 'T3', pcm: 'Tp', wall: 'Tw', reservoir: 'Tr', supply: 'T2', return: 'T3', chiller: 'T2', pump: 'T1', aero: null, umbilical: null };
+for (const [id, pr] of Object.entries(parts)) {
+  if (!pr.labelAt) continue;
+  const el = document.createElement('div'); el.className = 'lab'; el.onclick = () => select(id); labelsDiv.appendChild(el); pr.el = el;
+}
+
+// ---------------------------------------------------------------- selection
+let sel = 'electronics', hover = null, idx = 0;
+function select(id) { sel = parts[id]?.alias || id; renderInfo(); }
+function mclock(t) { const tl = P.t_pad + P.t_gap, d = t - tl, a = Math.abs(d); return `T${d >= 0 ? '+' : '-'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(Math.floor(a % 60)).padStart(2, '0')}`; }
+function renderInfo() {
+  const inf = INFO[sel]; if (!inf) return;
+  $('info').innerHTML = `<div class="kind">${inf.kind}</div><h3>${inf.name}</h3><div>${inf.what}</div><div class="eq">${inf.eq}</div>
+    <div style="font-size:11px;opacity:.7">At ${mclock(S.t[idx])} (${S.phase[idx]})</div><table>${inf.vals(idx).map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>`;
+  for (const [id, pr] of Object.entries(parts)) if (pr.el) pr.el.classList.toggle('sel', id === sel);
+}
+
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => downAt = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return;
+  const hit = pick(e); if (hit) select(hit);
+});
+renderer.domElement.addEventListener('pointermove', e => { hover = pick(e); renderer.domElement.style.cursor = hover ? 'pointer' : 'grab'; });
+function pick(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hits = ray.intersectObjects(pickables, false).filter(h => h.object.visible);
+  // the translucent wall should not block clicks on the parts inside it
+  const inner = hits.find(h => h.object.userData.part !== 'wall');
+  const h = inner || hits[0]; return h ? (parts[h.object.userData.part]?.alias || h.object.userData.part) : null;
+}
+
+// ---------------------------------------------------------------- time controls
+const slider = $('slider'); slider.max = N - 1; idx = Math.max(0, Math.min(N - 1, D.start_index || 0)); slider.value = idx;
+let playing = false, playAcc = 0;
+slider.oninput = () => { idx = +slider.value; renderInfo(); };
+$('play').onclick = () => { playing = !playing; if (playing && idx >= N - 1) idx = 0; $('play').textContent = playing ? 'Pause' : 'Play'; };
+
+// ---------------------------------------------------------------- per-frame
+const tmpC = new THREE.Color(), tmpV = new THREE.Vector3();
+const hoverMats = new Map();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.05)); last = now;
+  if (playing) { playAcc += dt * 10; while (playAcc >= 1) { playAcc -= 1; idx++; } if (idx >= N - 1) { idx = N - 1; playing = false; $('play').textContent = 'Play'; } slider.value = idx; renderInfo(); }
+  const i = idx, ph = S.phase[i], on = S.mdot[i] > 0;
+  $('clock').innerHTML = `<b>${mclock(S.t[i])}</b> · ${ph === 'pad' ? 'pad, coolant flowing' : ph === 'gap' ? 'umbilical released' : 'ascent'}`;
+
+  // temperatures to colors
+  pcbMat.color.copy(tcol(S.Te[i])).lerp(new THREE.Color(0x1f7a3d), 0.35); pcbMat.emissive.copy(tcol(S.Te[i])); pcbMat.emissiveIntensity = 0.35;
+  box.material.color.copy(tcol(S.Tc[i])).lerp(new THREE.Color(0xc9d0d6), 0.45);
+  plateBody.material.color.copy(tcol(S.Tc[i])).lerp(new THREE.Color(0xb87333), 0.55);
+  wallMat.color.copy(tcol(S.Tw[i])).lerp(new THREE.Color(0xc9d2dc), 0.3);
+  passMat.color.copy(on ? tcol((S.T2[i] + S.T3[i]) / 2) : new THREE.Color(0x667080));
+  waterMat.color.copy(tcol(S.Tr[i]));
+  coilMat.color.copy(on ? tcol(S.T2[i]) : new THREE.Color(0x667080));
+  lineMats.r2p.color.copy(tcol(S.Tr[i])); lineMats.p2c.color.copy(tcol(S.T1[i]));
+  lineMats.supply.color.copy(tcol(S.T2[i])); lineMats.ret.color.copy(tcol(on ? S.T3[i] : S.Tr[i]));
+  if (hasPCM) { const m = S.melt[i]; pcmLiquid.scale.y = Math.max(m, 0.001); pcmLiquid.position.y = 0.05 + 0.7 * m; pcmSolid.scale.y = Math.max(1 - m, 0.001); pcmSolid.position.y = 0.05 + 1.4 * m + 0.7 * (1 - m);
+    pcmLiquid.visible = m > 0.002; pcmSolid.visible = m < 0.998; }
+  aeroMat.opacity = 0.12 + 0.85 * Math.min(S.Q_aero[i] / Math.max(P.Q_aero, 1), 1);
+  aero.children.forEach((g, k) => { g.children.forEach(c => c.position.x += 0); });
+  // umbilical: separate the ground half after release
+  qdG.position.x += ((on ? qdX + 0.4 : qdX + 1.3) - qdG.position.x) * Math.min(dt * 4, 1);
+  fan.rotation.y += dt * (on ? 14 * Math.min(S.Q_ch[i] / Math.max(P.Q_ch_max, 1) + 0.3, 1.3) : 0);
+
+  // flow dots
+  const speed = on ? 0.08 + Math.min(S.mdot[i] / 0.05, 1) * 0.35 : 0;
+  for (const m of dots) { const d = m.userData; d.u = (d.u + dt * speed) % 1; curves[d.k].getPointAt(d.u, m.position); m.visible = on;
+    m.material.color.copy(tcol(S[d.tkey][i])).lerp(new THREE.Color(0xffffff), 0.35); }
+  for (const m of passDots) { m.userData.u = (m.userData.u + dt * speed * 0.6) % 1; passCurve.getPointAt(m.userData.u, m.position); m.position.y += 0.03; m.visible = on;
+    m.material.color.copy(tcol(S.T2[i] + (S.T3[i] - S.T2[i]) * m.userData.u)).lerp(new THREE.Color(0xffffff), 0.35); }
+  // heat pulses scaled by heat rate
+  const rates = { ec: S.Q_ec[i], pcm: S.Q_pcm[i], cw: S.Q_cw[i] };
+  for (const m of heatDots) { const d = m.userData, q = rates[d.k]; const sp = Math.min(Math.abs(q) / 400, 1) * 0.9;
+    d.u = (d.u + dt * sp * Math.sign(q || 1) + 1) % 1; heatPaths[d.k].getPointAt(d.u, m.position); m.visible = Math.abs(q) > 2 && (d.k !== 'pcm' || hasPCM);
+    m.scale.setScalar(0.6 + Math.min(Math.abs(q) / 300, 1.2)); }
+
+  // hover glow
+  for (const [mat, [hex, e]] of hoverMats) { mat.emissive.setHex(hex); mat.emissiveIntensity = e; } hoverMats.clear();
+  for (const id of [hover, sel]) { const pr = parts[id]; if (!pr) continue; for (const m of pr.meshes.concat(id === 'pump' ? parts.pumpline.meshes : [])) {
+    const mat = m.material; if (!mat.emissive || hoverMats.has(mat) || mat === pcbMat || mat === aeroMat) continue; hoverMats.set(mat, [mat.emissive.getHex(), mat.emissiveIntensity]);
+    mat.emissive.setHex(id === sel ? 0xff5fae : 0x5577aa); mat.emissiveIntensity = id === sel ? 0.28 : 0.18; } }
+
+  // labels
+  const r = renderer.domElement.getBoundingClientRect();
+  for (const [id, pr] of Object.entries(parts)) {
+    if (!pr.el) continue;
+    tmpV.copy(pr.labelAt).project(camera);
+    const vis = tmpV.z < 1 && Math.abs(tmpV.x) < 1.1 && Math.abs(tmpV.y) < 1.1;
+    pr.el.style.display = vis ? 'block' : 'none';
+    pr.el.style.left = ((tmpV.x + 1) / 2 * r.width) + 'px'; pr.el.style.top = ((1 - tmpV.y) / 2 * r.height) + 'px';
+    const k = LABEL_KEYS[id]; const name = INFO[id].name.replace(' (vapor-compression)', '').replace('Phase change material pack', 'PCM pack').replace('Umbilical quick-disconnect', 'Umbilical');
+    let val = k && S[k] ? ` <b>${f1(S[k][i])}°</b>` : '';
+    if (id === 'aero') val = ` <b>${S.Q_aero[i].toFixed(0)} W</b>`;
+    if (id === 'umbilical') val = ` <b>${on ? 'connected' : 'released'}</b>`;
+    if (id === 'pcm') val = hasPCM ? ` <b>${(S.melt[i] * 100).toFixed(0)}% melted</b>` : ' <b>empty</b>';
+    if ((id === 'passage' || id === 'supply' || id === 'return' || id === 'chiller' || id === 'pump') && !on) val = ' <b>no flow</b>';
+    pr.el.innerHTML = name + val;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  window.__ok = true;
+  if (!window.__paused) requestAnimationFrame(frame);
+}
+renderInfo();
+window.__step = sec => { last = performance.now() - sec * 1000; frame(performance.now()); };
+window.__select = id => select(id);
+window.__idx = k => { idx = k; slider.value = k; renderInfo(); };
+requestAnimationFrame(frame);
+addEventListener('resize', () => { renderer.setSize(wrap.clientWidth, wrap.clientHeight); camera.aspect = wrap.clientWidth / wrap.clientHeight; camera.updateProjectionMatrix(); });
+</script>
+</body>
+</html>
