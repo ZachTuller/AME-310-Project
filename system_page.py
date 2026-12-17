@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from system_model import DEFAULTS, simulate
+from scene3d import build_html, diagram_series, show
+from system_model import DEFAULTS, chiller_cop, simulate
 
 PRESETS = {
     "Baseline": {},
@@ -95,38 +96,15 @@ def controls(preset):
     return {**base, **p}
 
 
-def schematic(r, i):
-    f = {k: r[k][i] for k in ("Q_cp", "Q_ch", "W_pump", "T1", "T2", "T3", "Q_ec",
-                              "Q_pcm", "Q_cw", "Q_aero", "P")}
-    Te, Tc, Tr, Tw = (r[k][i] for k in ("Te", "Tc", "Tr", "Tw"))
-    on = r["mdot"][i] > 0
-    style = "" if on else ', style=dashed, color="gray"'
-    pcm = (f'PCM [label="PCM\\n{r["Tp"][i]:.1f} C, melt {100*r["melt"][i]:.0f}%"];\n'
-           f'CH -> PCM [label="{f["Q_pcm"]:.0f} W"];' if r["p"]["m_pcm"] > 0 else "")
-    return f"""
-digraph G {{
-  rankdir=LR; node [shape=box, style="rounded,filled", fillcolor="#f4f6fa", fontsize=11];
-  edge [fontsize=10];
-  subgraph cluster_v {{ label="Vehicle"; color="#7a8aa6";
-    EL [label="Electronics\\n{Te:.1f} C\\n{f['P']:.0f} W"];
-    CH [label="Chassis + cold plate\\n{Tc:.1f} C"];
-    W  [label="Compartment wall\\n{Tw:.1f} C"];
-    {pcm}
-  }}
-  subgraph cluster_g {{ label="Ground support"; color="#7a8aa6";
-    R  [label="Reservoir\\n{Tr:.1f} C"];
-    PU [label="Pump\\n{f['W_pump']:.2f} W"];
-    CL [label="Chiller\\n-{f['Q_ch']:.0f} W"];
-  }}
-  AERO [label="Aero heating\\n{f['Q_aero']:.0f} W", shape=plaintext];
-  EL -> CH [label="{f['Q_ec']:.0f} W"];
-  CH -> W  [label="{f['Q_cw']:.0f} W"];
-  AERO -> W;
-  R  -> PU [label="{f['T1'] if on else Tr:.1f} C"{style}];
-  PU -> CL [label="{f['T1']:.1f} C"{style}];
-  CL -> CH [label="supply {f['T2']:.1f} C"{style}];
-  CH -> R  [label="return {f['T3']:.1f} C, {f['Q_cp']:.0f} W"{style}];
-}}"""
+def diagram_html(r, p):
+    """3D clickable diagram data for the current run."""
+    ser = diagram_series(r)
+    t_sel = p["t_pad"] - 60.0
+    start = int(np.argmin(np.abs(np.asarray(ser["t"]) - t_sel)))
+    keys = ("t_pad", "t_gap", "t_ascent", "m_pcm", "T_melt", "T_evap", "Q_ch_max", "T_amb",
+            "T_lim", "dew", "Q_aero")
+    data = dict(series=ser, start_index=start, p={**{k: p[k] for k in keys}, "COP": chiller_cop(p)})
+    return build_html("diagram_scene.html", data)
 
 
 def render():
@@ -163,7 +141,7 @@ def render():
                 delta_color="off")
     c[4].metric("Energy balance error", f"{s['err_pct']:.1e} %")
 
-    tab1, tab2, tab3, tab4 = st.tabs(["Temperatures", "System snapshot",
+    tab2, tab1, tab3, tab4 = st.tabs(["3D system diagram", "Temperatures",
                                       "Heat flows and energy", "Design sweep"])
 
     with tab1:
@@ -189,23 +167,14 @@ def render():
             st.plotly_chart(fig2, width="stretch")
 
     with tab2:
-        ti = st.slider("Inspect time [s]", 0.0, float(t[-1]), float(t_cut - 1), 10.0)
-        i = int(np.argmin(np.abs(t - ti)))
-        st.write(f"Phase at t = {t[i]:.0f} s: **{r['phase'][i]}**")
-        st.graphviz_chart(schematic(r, i))
-        rows = [
-            ["Pump (SSSF)", r["Tr"][i], r["T1"][i], 0.0, r["W_pump"][i]],
-            ["Chiller evaporator (SSSF)", r["T1"][i], r["T2"][i], -r["Q_ch"][i], 0.0],
-            ["Cold plate passage (SSSF)", r["T2"][i], r["T3"][i], r["Q_cp"][i], 0.0],
-        ]
-        df = pd.DataFrame(rows, columns=["Component", "T in [C]", "T out [C]",
-                                         "Q into coolant [W]", "W into coolant [W]"])
-        if r["mdot"][i] <= 0:
-            st.info("Umbilical disconnected: no coolant flows through the vehicle.")
-        st.dataframe(df.round(2), hide_index=True, width="stretch")
-        st.caption(f"Coolant flow {1000*r['mdot'][i]:.1f} g/s, loop pressure rise "
-                   f"{r['dP'][i]/1e3:.1f} kPa, cold plate effectiveness {r['eps_cp'][i]:.2f}. "
-                   "Each SSSF row satisfies Q + W = mdot cp (T out - T in).")
+        st.caption("Every part of the model in 3D. Click a part (or its label) for a short "
+                   "explanation, its governing equation and its live values. Use Play or the "
+                   "time slider to watch the pad, umbilical release and ascent. Colors are "
+                   "temperatures; moving dots are coolant flow and heat flow.")
+        show(diagram_html(r, p), 660)
+        st.caption("Each steady-flow device satisfies Q + W = mdot cp (T out - T in) at every "
+                   "instant; click the pump, chiller or cold plate passage to see its inlet and "
+                   "outlet temperatures.")
 
     with tab3:
         fig = go.Figure()

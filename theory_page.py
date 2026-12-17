@@ -1,5 +1,6 @@
 import pandas as pd
 import streamlit as st
+from game_rules import LEVELS
 from system_model import DEFAULTS
 
 
@@ -8,7 +9,8 @@ def render():
     st.caption("The physics, assumptions, numerical method and verification behind both models.")
 
     tabs = st.tabs(["Overview", "Pad Cooling Lab model", "Full system model",
-                    "Second law", "Numerical method", "Verification", "Assumptions and limits"])
+                    "Second law", "Numerical method", "Verification", "Assumptions and limits",
+                    "Launch game and 3D views"])
 
     # ------------------------------------------------------------------ overview
     with tabs[0]:
@@ -293,4 +295,76 @@ $$
 * Split the electronics into several boards to capture hot spots.
 * Add temperature-dependent coolant properties or a glycol mixture.
 * Fit $UA$ values to measured cold plate data.
+""")
+
+    # ------------------------------------------------------------------ game
+    with tabs[7]:
+        st.markdown(r"""
+### What the launch game adds
+The Launch Day page runs the **same full system model** (no new physics). The player
+chooses the ground-side variables (chiller setpoint $T_{evap}$, pre-chill duration
+$t_{pad}$, coolant flow $\dot m$, chiller capacity, PCM mass and melt temperature, cold
+plate $UA$). Each mission fixes the environment and the avionics load. The Python model
+decides pass or fail; the 3D scene only plays the result back, so the model stays
+separate from the interface.
+
+### Pass and fail criteria
+The first criterion broken, in time, ends the run.
+
+| Outcome | Test on the simulated history | Physical reason |
+|---|---|---|
+| Overheat (too little cooling) | $T_e(t) > T_{lim}$ at any time | Electronics exceed their allowable temperature (reliability, brownout) |
+| Condensation (too much pre-chill) | $T_c(t) < T_{dew}$ while the vehicle is on the ground | A surface below the air's dew point collects liquid water on the avionics |
+| Coolant freeze (too much pre-chill) | $T_2(t) < 0\,^\circ$C while coolant flows | Water freezes in the cold plate channels and blocks flow |
+| Cold soak (too much pre-chill) | $T_e(t) < T_{min}$ at any time | Electronics below their qualified operating range |
+
+Pre-chilling is a balance. A colder pad state stores more "cold" for the unpowered
+gap and ascent:
+$$
+\Delta t_{extra} \approx \frac{C_{eff}\,\Delta T_{prechill}}{P}
+\qquad\text{and with PCM}\qquad C_{eff}\,\Delta T \to C\,\Delta T + m_{pcm} L
+$$
+but the same cold surfaces then risk the dew point, freezing and the lower limit.
+Freezing the PCM solid on the pad is what makes its latent heat available in flight.
+
+### Score
+Only successful flights score (0 to 100):
+$$
+\text{score} = 25\,\frac{\min(\Delta T_{hot},5)}{5} + 25\,\frac{\min(\Delta T_{cold},5)}{5}
++ 30\left(1 - \frac{m_{pcm}}{5\text{ kg}}\right) + 20\left(1 - \frac{E_{chill}}{1\text{ kWh}}\right)
+$$
+$\Delta T_{hot} = T_{lim} - \max T_e$ and $\Delta T_{cold}$ is the smallest of
+$\min T_c - T_{dew}$, $\min T_e - T_{min}$ and $\min T_2 - 0$. Margins are capped at
+5 K so the score rewards a safe design, not an over-designed one; mass and chiller
+energy reward efficiency.
+""")
+        rows = []
+        for name, lv in LEVELS.items():
+            q = lv["p"]
+            rows.append((name, f"{q['T_amb']:.0f} / {q['dew']:.0f}", f"{q['P_pad']:.0f} / {q['P_flight']:.0f}",
+                         f"{q['T_min']:.0f} to {q['T_lim']:.0f}", f"{q['t_gap'] / 60:.0f}", f"{q['Q_aero']:.0f}"))
+        st.markdown("### Mission settings")
+        st.dataframe(pd.DataFrame(rows, columns=["Mission", "Ambient / dew point [C]", "Power pad / flight [W]",
+                                                 "Allowed range [C]", "Release before liftoff [min]",
+                                                 "Peak aero heating [W]"]),
+                     hide_index=True, width="stretch")
+        st.markdown(r"""
+### Honest limits of the game rules
+* The limits and mission settings are teaching values chosen so each mission has a
+  narrow window between "too warm" and "too cold". They are not qualification data for
+  real hardware.
+* The condensation test assumes the compartment air is at the pad dew point. Real
+  vehicles often purge the compartment with dry nitrogen, which lowers the dew point.
+* The coolant is modeled as pure water. A water-glycol mix would lower the freezing
+  point but also lower $c_p$.
+
+### How the 3D views work
+* Both 3D views use three.js (WebGL) inside the Streamlit page. Python sends the
+  simulated time histories as JSON; JavaScript only draws and animates them.
+* **Launch game:** the mission clock is compressed (pre-chill about 7 s, release about
+  3.5 s, ascent 14 s). Temperatures on the HUD are interpolated from the model output.
+  Rocket altitude and pitch are a visual profile, not a trajectory simulation.
+* **3D system diagram:** each part's color is its temperature at the selected time.
+  Clicking a part shows its role, its governing equation from this page, and its
+  values at that time.
 """)
